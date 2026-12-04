@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 
 from .models import ensure_model, get_profile, models_dir
-from .schema import Detection, DevicePreference, EngineInfo, Rect, VehicleClass
+from .schema import Detection, DevicePreference, EngineInfo, Rect, VehicleClass, VehicleScoreMode
 
 log = logging.getLogger(__name__)
 
@@ -26,6 +26,8 @@ log = logging.getLogger(__name__)
 COCO_VEHICLES: dict[int, VehicleClass] = {3: "car", 4: "motorcycle", 6: "bus", 8: "truck"}
 _VEHICLE_IDS = np.array(sorted(COCO_VEHICLES), dtype=np.int64)
 _VEHICLE_NAMES: list[VehicleClass] = [COCO_VEHICLES[i] for i in _VEHICLE_IDS]
+_CAR = _VEHICLE_NAMES.index("car")
+_TRUCK = _VEHICLE_NAMES.index("truck")
 
 _MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 _STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
@@ -188,13 +190,15 @@ class VehicleDetector:
         return boxes[0], logits[0]
 
     def postprocess(
-        self, boxes: np.ndarray, logits: np.ndarray, roi: Rect, min_confidence: float
+        self,
+        boxes: np.ndarray,
+        logits: np.ndarray,
+        roi: Rect,
+        min_confidence: float,
+        score_mode: VehicleScoreMode = "max",
     ) -> list[Detection]:
         """Converts raw (cx, cy, w, h) boxes in ROI space to full-frame detections."""
-        vehicle_logits = logits[:, _VEHICLE_IDS]
-        scores = 1.0 / (1.0 + np.exp(-vehicle_logits))
-        best = scores.argmax(axis=1)
-        confidence = scores[np.arange(len(best)), best]
+        best, confidence, scores = vehicle_scores(logits, score_mode)
         keep = np.flatnonzero(confidence >= min_confidence)
         if keep.size == 0:
             return []
@@ -213,6 +217,8 @@ class VehicleDetector:
                 y1=float(y1[k]),
                 x2=float(x2[k]),
                 y2=float(y2[k]),
+                car_score=float(scores[i, _CAR]),
+                truck_score=float(scores[i, _TRUCK]),
             )
             for k, i in enumerate(keep)
             if x2[k] > x1[k] and y2[k] > y1[k]
@@ -228,6 +234,25 @@ class VehicleDetector:
         detections = self.postprocess(boxes, logits, roi, min_confidence)
         t3 = time.perf_counter()
         return detections, DetectorTimings((t1 - t0) * 1e3, (t2 - t1) * 1e3, (t3 - t2) * 1e3)
+
+
+def vehicle_scores(
+    logits: np.ndarray, mode: VehicleScoreMode = "max"
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per query: (index of the best vehicle class, confidence, per-class scores).
+
+    RF-DETR scores every class with an independent sigmoid, so one query can
+    hold e.g. 0.30 car and 0.30 truck for a van. "max" keeps 0.30 and drops it
+    below a 0.35 threshold; "combined" scores the chance that it is *some*
+    vehicle, 1 - (1 - 0.30)(1 - 0.30) = 0.51. The class is the best one in both.
+    """
+    scores = 1.0 / (1.0 + np.exp(-logits[:, _VEHICLE_IDS]))
+    best = scores.argmax(axis=1)
+    if mode == "combined":
+        confidence = 1.0 - np.prod(1.0 - scores, axis=1)
+    else:
+        confidence = scores[np.arange(len(best)), best]
+    return best, confidence, scores
 
 
 def _iou(a: Detection, b: Detection) -> float:

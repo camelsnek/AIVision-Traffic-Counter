@@ -94,9 +94,12 @@ export default function App() {
             setDevice={analysis.setDevice}
             setConfidence={analysis.setConfidence}
             setSamplingFps={analysis.setSamplingFps}
+            setVehicleScore={analysis.setVehicleScore}
+            setSaveUncertainCrops={analysis.setSaveUncertainCrops}
           />
           <ExportPanel
             eventCount={analysis.events.length}
+            cropCount={analysis.events.filter((event) => event.crop).length}
             status={analysis.status}
             exportUrl={analysis.exportUrl}
           />

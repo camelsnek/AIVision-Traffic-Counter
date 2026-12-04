@@ -16,6 +16,10 @@ from .schema import CountEvent, CountingZone, Direction, Point, Rect, TrackSnaps
 from .tracker import ByteTracker, Track
 
 MAX_TRAIL_POINTS = 32
+#: A car/truck count is flagged uncertain when the truck share of the track's
+#: car+truck evidence falls inside this band. Heuristic, not calibrated against
+#: reviewed footage yet: tune it once there is ground truth.
+UNCERTAIN_TRUCK_SHARE = (0.3, 0.7)
 
 
 @dataclass(slots=True)
@@ -144,13 +148,19 @@ class TrafficCounter:
                 state.pending.append(_PendingCrossing(zone.id, direction, video_time))
 
     def _emit(self, track: Track, zone_id: str, direction: Direction, video_time: float) -> CountEvent:
+        # Class and uncertainty are frozen here, at count time.
+        vehicle_class = track.vehicle_class
+        share = track.truck_share if vehicle_class in ("car", "truck") else None
+        low, high = UNCERTAIN_TRUCK_SHARE
         event = CountEvent(
             seq=self._next_seq,
             track_id=track.id,
             zone_id=zone_id,
-            vehicle_class=track.vehicle_class,
+            vehicle_class=vehicle_class,
             direction=direction,
             video_time=round(video_time, 3),
+            truck_share=round(share, 3) if share is not None else None,
+            uncertain_car_truck=share is not None and low <= share <= high,
         )
         self._next_seq += 1
         return event

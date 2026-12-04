@@ -103,9 +103,25 @@ class Track:
     last_seen: float | None = None
     confirmed: bool = False
     class_scores: dict[VehicleClass, float] = field(default_factory=lambda: dict.fromkeys(VEHICLE_CLASSES, 0.0))
+    #: Summed raw car and truck scores over all matched detections.
+    car_evidence: float = 0.0
+    truck_evidence: float = 0.0
 
     def __post_init__(self) -> None:
-        self.class_scores[self.detection.vehicle_class] += self.detection.confidence
+        self.observe(self.detection)
+
+    def observe(self, det: Detection) -> None:
+        self.class_scores[det.vehicle_class] += det.confidence
+        self.car_evidence += det.car_score
+        self.truck_evidence += det.truck_score
+
+    @property
+    def truck_share(self) -> float | None:
+        """truck / (car + truck) evidence: 0 = clearly a car, 1 = clearly a truck."""
+        car, truck = self.car_evidence, self.truck_evidence
+        if car + truck <= 0:  # detections without raw scores: fall back to votes
+            car, truck = self.class_scores["car"], self.class_scores["truck"]
+        return truck / (car + truck) if car + truck > 0 else None
 
     @property
     def box(self) -> np.ndarray:
@@ -235,7 +251,7 @@ class ByteTracker:
             track.hits += 1
             track.misses = 0
             track.last_seen = self._now
-            track.class_scores[det.vehicle_class] += det.confidence
+            track.observe(det)
             matched.append(track)
             used_tracks.add(r)
             used_dets.add(c)

@@ -21,6 +21,10 @@ DIRECTIONS: tuple[Direction, ...] = ("down", "up", "right", "left")
 LineOrientation = Literal["horizontal", "vertical"]
 PreprocessingProfileId = Literal["standard-v1", "night-clahe-v1"]
 DevicePreference = Literal["auto", "gpu", "cpu"]
+#: How a detection's confidence is derived from the four vehicle-class scores:
+#: "max" = best single class; "combined" = probability that it is any vehicle,
+#: 1 - prod(1 - s_i), so a van split between car and truck is not dropped.
+VehicleScoreMode = Literal["max", "combined"]
 
 
 class ApiModel(BaseModel):
@@ -58,6 +62,9 @@ class AnalysisConfig(ApiModel):
     device: DevicePreference = "auto"
     preprocessing_profile_id: PreprocessingProfileId = "standard-v1"
     confidence: float = Field(0.35, ge=0.05, le=0.95)
+    vehicle_score: VehicleScoreMode = "max"
+    #: Save a JPEG crop of every count flagged uncertain car/truck (local only).
+    save_uncertain_crops: bool = False
     #: Analysed frames per second of video time; 0 analyses every decoded frame.
     sampling_fps: float = Field(0.0, ge=0.0, le=240.0)
     zones: list[CountingZone] = Field(min_length=1)
@@ -70,6 +77,14 @@ class CountEvent(ApiModel):
     vehicle_class: VehicleClass
     direction: Direction
     video_time: float
+    #: Share of truck evidence in the track's car+truck scores, 0 (car) .. 1 (truck);
+    #: None for buses and motorcycles.
+    truck_share: float | None = None
+    #: The model could not tell car from truck (vans, pickups, large SUVs, occlusion…).
+    #: A review hint, not a vehicle category.
+    uncertain_car_truck: bool = False
+    #: File name of the saved evidence crop, when crops were requested.
+    crop: str | None = None
 
 
 class Point(ApiModel):
@@ -99,6 +114,9 @@ class Detection:
     y1: float
     x2: float
     y2: float
+    #: Raw per-class sigmoid scores, kept for car/truck ambiguity (0 when unknown).
+    car_score: float = 0.0
+    truck_score: float = 0.0
 
     @property
     def center(self) -> tuple[float, float]:

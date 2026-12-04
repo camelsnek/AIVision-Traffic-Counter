@@ -42,6 +42,8 @@ class DecodedFrame:
     model_rgb: np.ndarray
     #: Optional preview image (BGR uint8, max edge `preview_edge`).
     preview_bgr: np.ndarray | None
+    #: The decoded full-resolution frame, kept only when evidence crops are wanted.
+    source: av.VideoFrame | None = None
 
 
 def _open(path: str | Path, hw: bool):
@@ -90,6 +92,7 @@ def iter_frames(
     hw: bool = True,  # honoured only when AIVISION_HWDEC=1
     info_out: VideoInfo | None = None,
     want_preview: Callable[[], bool] | None = None,
+    keep_source: bool = False,
 ) -> Iterator[DecodedFrame]:
     """Yields decoded, cropped and model-sized frames in presentation order.
 
@@ -141,7 +144,13 @@ def iter_frames(
             if preview_size is not None and (want_preview is None or want_preview()):
                 preview = frame.to_ndarray(width=preview_size[0], height=preview_size[1], format="bgr24")
 
-            yield DecodedFrame(index=index, time=t, model_rgb=model_rgb, preview_bgr=preview)
+            yield DecodedFrame(
+                index=index,
+                time=t,
+                model_rgb=model_rgb,
+                preview_bgr=preview,
+                source=frame if keep_source else None,
+            )
             index += 1
     finally:
         container.close()

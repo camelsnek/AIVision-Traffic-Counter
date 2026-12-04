@@ -14,6 +14,7 @@ import type {
   RectNorm,
   SessionCounts,
   TrackSnapshot,
+  VehicleScoreMode,
 } from '../types'
 
 export type AnalysisStatus =
@@ -58,6 +59,8 @@ const DEFAULT_CONFIG: Omit<AnalysisConfig, 'zones'> = {
   device: 'auto',
   preprocessingProfileId: 'standard-v1',
   confidence: 0.4,
+  vehicleScore: 'max',
+  saveUncertainCrops: false,
   samplingFps: 0,
 }
 
@@ -360,6 +363,9 @@ export function useTrafficAnalysis() {
     setDevice: (device: DevicePreference) => setConfig((current) => ({ ...current, device })),
     setConfidence: (confidence: number) => setConfig((current) => ({ ...current, confidence })),
     setSamplingFps: (samplingFps: number) => setConfig((current) => ({ ...current, samplingFps })),
+    setVehicleScore: (vehicleScore: VehicleScoreMode) => setConfig((current) => ({ ...current, vehicleScore })),
+    setSaveUncertainCrops: (saveUncertainCrops: boolean) =>
+      setConfig((current) => ({ ...current, saveUncertainCrops })),
     zoneEditing,
     setZoneEditing,
     activeZoneId,

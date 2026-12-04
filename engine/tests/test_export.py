@@ -17,7 +17,25 @@ def rows(text: str) -> list[list[str]]:
 def test_events_csv_carries_run_status():
     table = rows(events_csv([EVENT], ZONES, "stopped"))
     assert table[0][-1] == "run_status"
-    assert table[1] == ["1.23", "North", "car", "down", "7", "stopped"]
+    assert table[1] == ["1.23", "North", "car", "down", "7", "", "0", "", "stopped"]
+
+
+def test_events_csv_marks_uncertain_car_truck():
+    van = EVENT.model_copy(update={"truck_share": 0.45, "uncertain_car_truck": True, "crop": "00001.jpg"})
+    table = rows(events_csv([van], ZONES, "complete"))
+    record = dict(zip(table[0], table[1], strict=True))
+    assert record["truck_share"] == "0.450"
+    assert record["uncertain_car_truck"] == "1"
+    assert record["crop"] == "00001.jpg"
+
+
+def test_summary_counts_uncertain_without_a_new_class():
+    van = EVENT.model_copy(update={"uncertain_car_truck": True})
+    table = rows(summary_csv([van, EVENT], ZONES, "standard-v1", "complete"))
+    header, zone, _ = table
+    record = dict(zip(header, zone, strict=True))
+    assert record["car"] == "2"  # still counted as cars
+    assert record["uncertain_car_truck"] == "1"
 
 
 def test_summary_csv_with_zero_events_is_valid():

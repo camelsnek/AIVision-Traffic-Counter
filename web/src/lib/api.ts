@@ -44,7 +44,9 @@ export interface RunPerformance {
   hwDecode: boolean
 }
 
-export type RunStatus = 'loading' | 'running' | 'paused' | 'complete' | 'stopped' | 'error'
+export type ExportKind = 'events.csv' | 'summary.csv' | 'session.json' | 'crops.zip'
+
+export type RunStatus ='loading' | 'running' | 'paused' | 'complete' | 'stopped' | 'error'
 
 export type ServerMessage =
   | { type: 'hello'; busy: boolean }
@@ -97,7 +99,7 @@ export const api = {
     }),
   control: (action: 'pause' | 'resume' | 'stop') =>
     request<{ runId: string; status: RunStatus }>(`/api/runs/current/${action}`, { method: 'POST' }),
-  exportUrl: (kind: 'events.csv' | 'summary.csv' | 'session.json') => `/api/runs/current/export/${kind}`,
+  exportUrl: (kind: ExportKind) => `/api/runs/current/export/${kind}`,
 
   /** Upload with progress (fetch has no upload progress events). */
   uploadVideo(file: File, onProgress: (fraction: number) => void): Promise<VideoMeta> {

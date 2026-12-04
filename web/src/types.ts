@@ -10,6 +10,12 @@ export type LineOrientation = 'horizontal' | 'vertical'
 /** Inference hardware preference: auto = TensorRT/CUDA/DirectML if present, else CPU. */
 export type DevicePreference = 'auto' | 'gpu' | 'cpu'
 
+/**
+ * Detection confidence: `max` = best single vehicle class; `combined` = chance
+ * that the box is any vehicle, so a van split between car and truck is kept.
+ */
+export type VehicleScoreMode = 'max' | 'combined'
+
 /** Versioned detector-input transform; profile ids are persisted in session exports. */
 export type PreprocessingProfileId = 'standard-v1' | 'night-clahe-v1'
 
@@ -77,6 +83,12 @@ export interface CountEvent {
   direction: Direction
   /** Video timestamp of the crossing, in seconds. */
   videoTime: number
+  /** Truck share of the track's car+truck evidence (0 car .. 1 truck); null for bus/motorcycle. */
+  truckShare?: number | null
+  /** The model could not tell car from truck: a review hint, not a vehicle category. */
+  uncertainCarTruck?: boolean
+  /** File name of the saved evidence crop, if crops were requested. */
+  crop?: string | null
 }
 
 /** Mirrors `AnalysisConfig` in engine/aivision/schema.py (camelCase JSON). */
@@ -88,6 +100,9 @@ export interface AnalysisConfig {
   preprocessingProfileId: PreprocessingProfileId
   /** Minimum detection confidence for starting a track, 0..1. */
   confidence: number
+  vehicleScore: VehicleScoreMode
+  /** Save a crop of every uncertain car/truck count on this machine. */
+  saveUncertainCrops: boolean
   /** Analysed frames per second of video time; 0 analyses every frame. */
   samplingFps: number
   zones: CountingZone[]
@@ -124,6 +139,8 @@ export interface SessionCounts {
   total: number
   byClass: Record<VehicleClass, number>
   byDirection: DirectionCounts
+  /** Car/truck counts flagged uncertain; already included in byClass. */
+  uncertainCarTruck: number
   zones: ZoneCounts[]
 }
 

@@ -1,16 +1,21 @@
 import type { AnalysisStatus } from '../hooks/useTrafficAnalysis'
+import type { ExportKind } from '../lib/api'
 
 interface ExportPanelProps {
   eventCount: number
+  /** Events that have a saved evidence crop. */
+  cropCount: number
   status: AnalysisStatus
-  exportUrl(kind: 'events.csv' | 'summary.csv' | 'session.json'): string
+  exportUrl(kind: ExportKind): string
 }
 
-const exports = [
+const fileExports: { kind: ExportKind; label: string; note: string }[] = [
   { kind: 'events.csv', label: 'Events', note: 'One row per counted vehicle' },
   { kind: 'summary.csv', label: 'Summary', note: 'Totals per zone, direction and class' },
   { kind: 'session.json', label: 'Session', note: 'Everything, including settings and speed' },
-] as const
+]
+
+const cropExport = { kind: 'crops.zip', label: 'Crops', note: 'Uncertain car/truck vehicles to review' } as const
 
 const PARTIAL_NOTES: Partial<Record<AnalysisStatus, string>> = {
   loading: 'Analysis in progress: exports are a partial snapshot.',
@@ -20,7 +25,8 @@ const PARTIAL_NOTES: Partial<Record<AnalysisStatus, string>> = {
   error: 'Analysis failed: counts cover only part of the video.',
 }
 
-export function ExportPanel({ eventCount, status, exportUrl }: ExportPanelProps) {
+export function ExportPanel({ eventCount, cropCount, status, exportUrl }: ExportPanelProps) {
+  const exports = cropCount > 0 ? [...fileExports, cropExport] : fileExports
   const finished = status === 'complete' || status === 'stopped' || status === 'error'
   const inProgress = status === 'loading' || status === 'running' || status === 'paused'
   // A finished run with zero vehicles is a valid result and can be exported.

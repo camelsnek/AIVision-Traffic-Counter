@@ -56,6 +56,12 @@ export const CountBoard = memo(function CountBoard({ counts, status }: CountBoar
           </li>
         ))}
       </ul>
+      {counts.uncertainCarTruck > 0 && (
+        <p className="board-uncertain" title="The model could not tell car from truck (vans, pickups, large SUVs, occlusion). Included in the totals above.">
+          {counts.uncertainCarTruck} uncertain car/truck {counts.uncertainCarTruck === 1 ? 'count' : 'counts'} to
+          review
+        </p>
+      )}
     </section>
   )
 })

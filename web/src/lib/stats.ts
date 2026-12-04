@@ -32,10 +32,14 @@ export function summarizeEvents(events: readonly CountEvent[], zones: readonly C
 
   const byClass = emptyClassCounts()
   const byDirection = emptyDirectionCounts()
+  let uncertainCarTruck = 0
 
   for (const event of events) {
     byClass[event.vehicleClass] += 1
     byDirection[event.direction] += 1
+    if (event.uncertainCarTruck) {
+      uncertainCarTruck += 1
+    }
 
     const zone = zoneById.get(event.zoneId)
     if (zone) {
@@ -49,6 +53,7 @@ export function summarizeEvents(events: readonly CountEvent[], zones: readonly C
     total: events.length,
     byClass,
     byDirection,
+    uncertainCarTruck,
     zones: zones.map((zone) => zoneById.get(zone.id)!),
   }
 }

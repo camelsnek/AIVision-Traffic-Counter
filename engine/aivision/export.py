@@ -31,22 +31,28 @@ def summarize(events: list[CountEvent], zones: list[CountingZone]) -> dict:
             "total": 0,
             "byDirection": empty_directions(),
             "byClass": empty_classes(),
+            "uncertainCarTruck": 0,
         }
         for z in zones
     }
     by_class, by_direction = empty_classes(), empty_directions()
+    uncertain = 0
     for e in events:
         by_class[e.vehicle_class] += 1
         by_direction[e.direction] += 1
+        uncertain += e.uncertain_car_truck
         zone = per_zone.get(e.zone_id)
         if zone:
             zone["total"] += 1
             zone["byDirection"][e.direction] += 1
             zone["byClass"][e.vehicle_class] += 1
+            zone["uncertainCarTruck"] += e.uncertain_car_truck
     return {
         "total": len(events),
         "byClass": by_class,
         "byDirection": by_direction,
+        # Already included in byClass car/truck; a review hint, not a category.
+        "uncertainCarTruck": uncertain,
         "zones": [per_zone[z.id] for z in zones],
     }
 
@@ -82,11 +88,18 @@ def run_info(
 
 def events_csv(events: list[CountEvent], zones: list[CountingZone], status: RunStatus) -> str:
     labels = {z.id: z.label for z in zones}
-    rows = [["video_time_s", "zone", "class", "direction", "track_id", "run_status"]]
+    rows = [[
+        "video_time_s", "zone", "class", "direction", "track_id",
+        "truck_share", "uncertain_car_truck", "crop", "run_status",
+    ]]
     rows += [
         [
             f"{e.video_time:.2f}", labels.get(e.zone_id, e.zone_id), e.vehicle_class, e.direction,
-            str(e.track_id), status,
+            str(e.track_id),
+            "" if e.truck_share is None else f"{e.truck_share:.3f}",
+            "1" if e.uncertain_car_truck else "0",
+            e.crop or "",
+            status,
         ]
         for e in events
     ]
@@ -99,7 +112,7 @@ def summary_csv(
     counts = summarize(events, zones)
     header = ["zone", "line_orientation", "preprocessing_profile", "run_status",
               "total", "down", "up", "left", "right"]
-    rows = [header + list(VEHICLE_CLASSES)]
+    rows = [[*header, *VEHICLE_CLASSES, "uncertain_car_truck"]]
 
     def row(label: str, orientation: str, c: dict) -> list[str]:
         d = c["byDirection"]
@@ -107,6 +120,7 @@ def summary_csv(
             label, orientation, preprocessing, status, str(c["total"]),
             str(d["down"]), str(d["up"]), str(d["left"]), str(d["right"]),
             *(str(c["byClass"][k]) for k in VEHICLE_CLASSES),
+            str(c["uncertainCarTruck"]),
         ]
 
     rows += [row(z["label"], z["lineOrientation"], z) for z in counts["zones"]]

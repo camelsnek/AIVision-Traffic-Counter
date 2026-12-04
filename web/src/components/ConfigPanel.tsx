@@ -1,7 +1,16 @@
 import { useId } from 'react'
 
 import type { ModelInfo } from '../lib/api'
-import type { AnalysisConfig, DevicePreference } from '../types'
+import type { AnalysisConfig, DevicePreference, VehicleScoreMode } from '../types'
+
+const scoreOptions: { value: VehicleScoreMode; label: string; hint: string }[] = [
+  { value: 'max', label: 'Best class', hint: 'Confidence of the single most likely vehicle class.' },
+  {
+    value: 'combined',
+    label: 'Any vehicle',
+    hint: 'Keeps boxes the model splits between classes, such as vans. Experimental: check counts.',
+  },
+]
 
 const samplingOptions = [
   { value: 0, label: 'Every frame', hint: 'Most precise. Recommended with a GPU.' },
@@ -21,6 +30,8 @@ interface ConfigPanelProps {
   setDevice(device: DevicePreference): void
   setConfidence(confidence: number): void
   setSamplingFps(samplingFps: number): void
+  setVehicleScore(vehicleScore: VehicleScoreMode): void
+  setSaveUncertainCrops(save: boolean): void
 }
 
 export function ConfigPanel({
@@ -33,8 +44,12 @@ export function ConfigPanel({
   setDevice,
   setConfidence,
   setSamplingFps,
+  setVehicleScore,
+  setSaveUncertainCrops,
 }: ConfigPanelProps) {
   const modelId = useId()
+  const scoreId = useId()
+  const score = scoreOptions.find((option) => option.value === config.vehicleScore) ?? scoreOptions[0]
   const deviceId = useId()
   const confidenceId = useId()
   const samplingId = useId()
@@ -133,6 +148,45 @@ export function ConfigPanel({
           onChange={(event) => setConfidence(event.currentTarget.valueAsNumber)}
         />
         <p className="field-hint">Lower finds more distant vehicles but risks false counts.</p>
+      </div>
+
+      <div className="field">
+        <label htmlFor={scoreId}>Confidence scoring</label>
+        <select
+          id={scoreId}
+          className="select"
+          value={config.vehicleScore}
+          disabled={disabled}
+          onChange={(event) => {
+            const value = event.target.value
+            if (value === 'max' || value === 'combined') {
+              setVehicleScore(value)
+            }
+          }}
+        >
+          {scoreOptions.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+        <p className="field-hint">{score.hint}</p>
+      </div>
+
+      <div className="field">
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={config.saveUncertainCrops}
+            disabled={disabled}
+            onChange={(event) => setSaveUncertainCrops(event.currentTarget.checked)}
+          />
+          Save crops of uncertain car/truck counts
+        </label>
+        <p className="field-hint">
+          For reviewing vans and pickups. Crops stay on this computer, but they can show number plates and
+          people: follow your data-handling rules.
+        </p>
       </div>
     </section>
   )

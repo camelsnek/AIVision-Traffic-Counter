@@ -96,9 +96,14 @@ def cmd_count(args: argparse.Namespace) -> int:
         model_id=args.model,
         device=args.device,
         confidence=args.confidence,
+        vehicle_score=args.vehicle_score,
+        save_uncertain_crops=args.save_crops,
         sampling_fps=args.sampling_fps,
         zones=_load_zones(args.zones),
     )
+    if args.save_crops and not args.out:
+        raise SystemExit("--save-crops needs --out")
+    crop_dir = Path(args.out) / f"{Path(args.video).stem}-crops" if args.save_crops else None
     t0 = time.perf_counter()
     detector = VehicleDetector(config.model_id, config.device)
     load_s = time.perf_counter() - t0
@@ -115,8 +120,9 @@ def cmd_count(args: argparse.Namespace) -> int:
         inference_ms.append(result.timings.inference_ms)
         last_frame[0], last_frame[1] = result.video_time, result.progress
         for e in result.events:
+            flag = f"  ? car/truck (truck share {e.truck_share:.2f})" if e.uncertain_car_truck else ""
             print(f"  [{e.video_time:7.2f}s] #{e.seq:<4} {e.vehicle_class:<10} {e.direction:<5} "
-                  f"zone={e.zone_id} track={e.track_id}")
+                  f"zone={e.zone_id} track={e.track_id}{flag}")
         now = time.perf_counter()
         if not args.quiet and now - last_print[0] > 2:
             last_print[0] = now
@@ -124,7 +130,7 @@ def cmd_count(args: argparse.Namespace) -> int:
                   f"infer {result.timings.inference_ms:5.1f} ms  decode {result.timings.decode_ms:5.1f} ms",
                   flush=True)
 
-    summary = pipeline.run(args.video, on_frame=on_frame)
+    summary = pipeline.run(args.video, on_frame=on_frame, crop_dir=crop_dir)
     counts = summarize(summary.events, config.zones)
     inference_ms.sort()
     median = inference_ms[len(inference_ms) // 2] if inference_ms else 0.0
@@ -142,6 +148,7 @@ def cmd_count(args: argparse.Namespace) -> int:
     print(f"Analysed  {summary.frames} frames in {summary.wall_seconds:.1f}s  ->  {summary.fps:.1f} fps "
           f"({perf['realtimeFactor']}x real time), median inference {median:.1f} ms")
     print(f"Counted   {counts['total']} vehicles  {counts['byClass']}  {counts['byDirection']}")
+    print(f"Uncertain {counts['uncertainCarTruck']} car/truck counts to review")
 
     if args.out:
         out = Path(args.out)
@@ -189,6 +196,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
                 model_id=model_id,
                 device=device,
                 confidence=args.confidence,
+                vehicle_score=args.vehicle_score,
                 zones=zones,
                 sampling_fps=args.sampling_fps,
             )
@@ -233,7 +241,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--device", default="auto", choices=["auto", "gpu", "cpu"])
     p.add_argument("--confidence", type=float, default=0.35)
     p.add_argument("--sampling-fps", type=float, default=0.0, help="0 = every frame")
+    p.add_argument("--vehicle-score", default="max", choices=["max", "combined"],
+                   help="detection confidence: best class (max) or any-vehicle probability (combined)")
     p.add_argument("--out", help="directory for CSV/JSON exports")
+    p.add_argument("--save-crops", action="store_true",
+                   help="save JPEG crops of counts flagged uncertain car/truck into --out")
     p.add_argument("-q", "--quiet", action="store_true")
     p.set_defaults(func=cmd_count)
 
@@ -244,6 +256,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--devices", nargs="*", default=["auto"], choices=["auto", "gpu", "cpu"])
     p.add_argument("--sampling-fps", type=float, default=0.0)
     p.add_argument("--confidence", type=float, default=0.35)
+    p.add_argument("--vehicle-score", default="max", choices=["max", "combined"])
     p.set_defaults(func=cmd_bench)
 
     p = sub.add_parser("download", help="download model weights")

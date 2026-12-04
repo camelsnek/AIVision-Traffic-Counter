@@ -12,7 +12,7 @@ REST
   DELETE /api/videos/{id}
   POST   /api/runs                       {videoId, config} → start analysis
   POST   /api/runs/current/{pause|resume|stop}
-  GET    /api/runs/current/export/{events.csv|summary.csv|session.json}
+  GET    /api/runs/current/export/{events.csv|summary.csv|session.json|crops.zip}
 WebSocket
   /api/ws                                JSON state messages + binary JPEG previews
 """
@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import gc
+import io
 import json
 import logging
 import os
@@ -30,6 +31,7 @@ import shutil
 import threading
 import time
 import uuid
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -261,6 +263,10 @@ class RunManager:
         self._detector_key: tuple[str, str] | None = None
         self._lock = threading.Lock()
 
+    def crop_dir(self, state: RunState) -> Path:
+        """Evidence crops of one run: <data>/runs/<run id>/crops (kept locally)."""
+        return self.library.root.parent / "runs" / state.id / "crops"
+
     @property
     def busy(self) -> bool:
         state = self.current
@@ -332,6 +338,7 @@ class RunManager:
                 on_frame=on_frame,
                 preview_edge=PREVIEW_EDGE,
                 preview_interval_s=1 / PREVIEW_FPS,
+                crop_dir=self.crop_dir(state) if state.config.save_uncertain_crops else None,
             )
             inference.sort()
             with state.lock:
@@ -451,6 +458,23 @@ def create_app() -> FastAPI:
     def control_run(action: Literal["pause", "resume", "stop"]) -> dict:
         state = runs.control(action)
         return {"runId": state.id, "status": state.status}
+
+    @app.get("/api/runs/current/export/crops.zip")
+    def export_crops() -> Response:
+        state = runs.current
+        if state is None:
+            raise HTTPException(404, "No analysis to export.")
+        folder = runs.crop_dir(state)
+        files = sorted(folder.glob("*.jpg")) if folder.is_dir() else []
+        if not files:
+            raise HTTPException(404, "This run saved no crops.")
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:  # JPEGs don't compress
+            for file in files:
+                archive.write(file, file.name)
+        stem = Path(state.video["name"]).stem
+        headers = {"Content-Disposition": f'attachment; filename="{stem}-crops.zip"'}
+        return Response(buffer.getvalue(), media_type="application/zip", headers=headers)
 
     @app.get("/api/runs/current/export/{kind}")
     def export(kind: Literal["events.csv", "summary.csv", "session.json"]) -> Response:

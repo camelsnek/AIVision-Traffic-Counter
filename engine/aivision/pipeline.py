@@ -12,21 +12,26 @@ frame N. Tracking and counting always commit strictly in frame order.
 from __future__ import annotations
 
 import contextlib
+import logging
 import queue
 import threading
 import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 
 from .counter import TrafficCounter
 from .decode import DecodedFrame, VideoInfo, iter_frames, probe
 from .detector import VehicleDetector
+from .evidence import save_crop
 from .geometry import region_of_interest
 from .schema import AnalysisConfig, CountEvent, Rect, TrackSnapshot
 from .tracker import ByteTracker
+
+log = logging.getLogger(__name__)
 
 _SENTINEL = object()
 #: Weakest detections kept for ByteTrack's second (track-extension) pass.
@@ -121,7 +126,9 @@ class Pipeline:
         on_frame: Callable[[FrameResult], None] | None = None,
         preview_edge: int = 0,
         preview_interval_s: float = 0.0,
+        crop_dir: Path | None = None,
     ) -> RunSummary:
+        """`crop_dir`: save a JPEG crop of every count flagged uncertain car/truck there."""
         info = probe(video_path)
         counter = TrafficCounter(self.config.zones, make_tracker(self.config.confidence))
         frames_q: queue.Queue = queue.Queue(maxsize=8)
@@ -148,6 +155,7 @@ class Pipeline:
                     preview_edge=preview_edge,
                     info_out=info,
                     want_preview=want_preview,
+                    keep_source=crop_dir is not None,
                 ):
                     if self._stop.is_set():
                         break
@@ -188,11 +196,17 @@ class Pipeline:
                 t2 = time.perf_counter()
                 # Low threshold on purpose: ByteTrack's second pass uses weak boxes.
                 detections = self.detector.postprocess(
-                    boxes, logits, self.roi, min(self.config.confidence, LOW_CONFIDENCE)
+                    boxes,
+                    logits,
+                    self.roi,
+                    min(self.config.confidence, LOW_CONFIDENCE),
+                    self.config.vehicle_score,
                 )
                 t3 = time.perf_counter()
                 tracks, new_events = counter.update(detections, frame.time)
                 t4 = time.perf_counter()
+                if crop_dir is not None and frame.source is not None:
+                    new_events = _save_uncertain_crops(new_events, tracks, frame, crop_dir)
 
                 events.extend(new_events)
                 frames += 1
@@ -235,6 +249,28 @@ class Pipeline:
             events=events,
             stopped=stopped_by_user,
         )
+
+
+def _save_uncertain_crops(
+    events: list[CountEvent], tracks: list[TrackSnapshot], frame: DecodedFrame, crop_dir: Path
+) -> list[CountEvent]:
+    """Crops each uncertain car/truck count from the frame where it was confirmed."""
+    if not any(e.uncertain_car_truck for e in events):
+        return events
+    boxes = {t.id: t.box for t in tracks}
+    image = frame.source.to_ndarray(format="bgr24")
+    result = []
+    for event in events:
+        box = boxes.get(event.track_id)
+        if event.uncertain_car_truck and box is not None:
+            name = f"{event.seq:05d}-{event.vehicle_class}-t{event.video_time:08.2f}s.jpg"
+            try:
+                save_crop(image, box, crop_dir / name)
+                event = event.model_copy(update={"crop": name})
+            except (OSError, ValueError) as error:
+                log.warning("Could not save crop %s: %s", name, error)
+        result.append(event)
+    return result
 
 
 def make_tracker(confidence: float) -> ByteTracker:

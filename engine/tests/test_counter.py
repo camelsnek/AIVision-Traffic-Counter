@@ -99,6 +99,50 @@ def test_snapshot_marks_zone_counted_only_after_event_is_emitted():
     assert len(events) == 1 and tracks[0].counted_zones == ["z1"]
 
 
+# ------------------------------------------------------------------ car/truck uncertainty
+
+
+def scored(cy: float, car: float, truck: float) -> Detection:
+    d = det(cy, conf=max(car, truck))
+    d.vehicle_class = "truck" if truck > car else "car"
+    d.car_score, d.truck_score = car, truck
+    return d
+
+
+def moving(car: float, truck: float):
+    return [(i * 0.1, [scored(0.3 + 0.1 * i, car, truck)]) for i in range(5)]
+
+
+def test_clear_car_is_not_flagged():
+    [event] = run(moving(car=0.9, truck=0.1))
+    assert event.vehicle_class == "car"
+    assert event.truck_share == pytest.approx(0.1)
+    assert not event.uncertain_car_truck
+
+
+def test_van_split_between_car_and_truck_is_flagged_but_keeps_its_class():
+    [event] = run(moving(car=0.55, truck=0.45))
+    assert event.vehicle_class == "car"
+    assert event.uncertain_car_truck
+    assert event.truck_share == pytest.approx(0.45)
+
+
+def test_class_flipping_between_frames_is_flagged():
+    frames = [
+        (i * 0.1, [scored(0.3 + 0.1 * i, *((0.8, 0.2) if i % 2 else (0.2, 0.8)))]) for i in range(5)
+    ]
+    [event] = run(frames)
+    assert event.uncertain_car_truck
+
+
+def test_bus_has_no_truck_share():
+    frames = [(i * 0.1, [det(0.3 + 0.1 * i)]) for i in range(5)]
+    for _, [d] in frames:
+        d.vehicle_class = "bus"
+    [event] = run(frames)
+    assert event.truck_share is None and not event.uncertain_car_truck
+
+
 # ------------------------------------------------------------------ tracker
 
 
