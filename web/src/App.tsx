@@ -95,7 +95,11 @@ export default function App() {
             setConfidence={analysis.setConfidence}
             setSamplingFps={analysis.setSamplingFps}
           />
-          <ExportPanel eventCount={analysis.events.length} exportUrl={analysis.exportUrl} />
+          <ExportPanel
+            eventCount={analysis.events.length}
+            status={analysis.status}
+            exportUrl={analysis.exportUrl}
+          />
         </aside>
       </main>
     </div>

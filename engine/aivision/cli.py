@@ -89,7 +89,7 @@ def cmd_download(args: argparse.Namespace) -> int:
 
 def cmd_count(args: argparse.Namespace) -> int:
     from .detector import VehicleDetector
-    from .export import events_csv, session_json, summarize, summary_csv
+    from .export import events_csv, run_info, session_json, summarize, summary_csv
     from .pipeline import Pipeline
 
     config = AnalysisConfig(
@@ -109,8 +109,11 @@ def cmd_count(args: argparse.Namespace) -> int:
     last_print = [0.0]
     inference_ms: list[float] = []
 
+    last_frame = [0.0, 0.0]  # video time, progress
+
     def on_frame(result) -> None:
         inference_ms.append(result.timings.inference_ms)
+        last_frame[0], last_frame[1] = result.video_time, result.progress
         for e in result.events:
             print(f"  [{e.video_time:7.2f}s] #{e.seq:<4} {e.vehicle_class:<10} {e.direction:<5} "
                   f"zone={e.zone_id} track={e.track_id}")
@@ -144,9 +147,12 @@ def cmd_count(args: argparse.Namespace) -> int:
         out = Path(args.out)
         out.mkdir(parents=True, exist_ok=True)
         stem = Path(args.video).stem
-        (out / f"{stem}-events.csv").write_text(events_csv(summary.events, config.zones), encoding="utf-8")
+        status = "stopped" if summary.stopped else "complete"
+        (out / f"{stem}-events.csv").write_text(
+            events_csv(summary.events, config.zones, status), encoding="utf-8"
+        )
         (out / f"{stem}-summary.csv").write_text(
-            summary_csv(summary.events, config.zones, config.preprocessing_profile_id), encoding="utf-8"
+            summary_csv(summary.events, config.zones, config.preprocessing_profile_id, status), encoding="utf-8"
         )
         session = session_json(
             file_name=Path(args.video).name,
@@ -154,6 +160,12 @@ def cmd_count(args: argparse.Namespace) -> int:
             engine=detector.info.to_json(),
             config=config,
             events=summary.events,
+            run=run_info(
+                status,
+                frames=summary.frames,
+                progress=1.0 if status == "complete" else last_frame[1],
+                analysed_seconds=last_frame[0],
+            ),
             performance=perf,
         )
         (out / f"{stem}-session.json").write_text(json.dumps(session, indent=2), encoding="utf-8")

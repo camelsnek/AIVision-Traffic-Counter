@@ -986,6 +986,15 @@
   background: var(--asphalt-2);
 }
 
+.export-warning {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--amber-soft);
+  color: var(--amber-strong);
+  font-size: 13px;
+}
+
 .export-link.is-disabled {
   opacity: 0.4;
   pointer-events: none;

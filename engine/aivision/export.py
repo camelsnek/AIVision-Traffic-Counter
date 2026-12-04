@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 from datetime import UTC, datetime
+from typing import Literal
 
 from .schema import (
     DIRECTIONS,
@@ -56,25 +57,54 @@ def _csv(rows: list[list[str]]) -> str:
     return buffer.getvalue()
 
 
-def events_csv(events: list[CountEvent], zones: list[CountingZone]) -> str:
+#: Run states. Only "complete" means the whole video was analysed; every export
+#: carries the state so a partial count can never pass for a final one.
+RunStatus = Literal["loading", "running", "paused", "complete", "stopped", "error"]
+
+
+def run_info(
+    status: RunStatus,
+    *,
+    frames: int,
+    progress: float,
+    analysed_seconds: float,
+    error: str | None = None,
+) -> dict:
+    return {
+        "status": status,
+        "complete": status == "complete",
+        "frames": frames,
+        "progress": round(progress, 4),
+        "analysedSeconds": round(analysed_seconds, 3),
+        "error": error,
+    }
+
+
+def events_csv(events: list[CountEvent], zones: list[CountingZone], status: RunStatus) -> str:
     labels = {z.id: z.label for z in zones}
-    rows = [["video_time_s", "zone", "class", "direction", "track_id"]]
+    rows = [["video_time_s", "zone", "class", "direction", "track_id", "run_status"]]
     rows += [
-        [f"{e.video_time:.2f}", labels.get(e.zone_id, e.zone_id), e.vehicle_class, e.direction, str(e.track_id)]
+        [
+            f"{e.video_time:.2f}", labels.get(e.zone_id, e.zone_id), e.vehicle_class, e.direction,
+            str(e.track_id), status,
+        ]
         for e in events
     ]
     return _csv(rows)
 
 
-def summary_csv(events: list[CountEvent], zones: list[CountingZone], preprocessing: str) -> str:
+def summary_csv(
+    events: list[CountEvent], zones: list[CountingZone], preprocessing: str, status: RunStatus
+) -> str:
     counts = summarize(events, zones)
-    header = ["zone", "line_orientation", "preprocessing_profile", "total", "down", "up", "left", "right"]
+    header = ["zone", "line_orientation", "preprocessing_profile", "run_status",
+              "total", "down", "up", "left", "right"]
     rows = [header + list(VEHICLE_CLASSES)]
 
     def row(label: str, orientation: str, c: dict) -> list[str]:
         d = c["byDirection"]
         return [
-            label, orientation, preprocessing, str(c["total"]),
+            label, orientation, preprocessing, status, str(c["total"]),
             str(d["down"]), str(d["up"]), str(d["left"]), str(d["right"]),
             *(str(c["byClass"][k]) for k in VEHICLE_CLASSES),
         ]
@@ -91,12 +121,14 @@ def session_json(
     engine: dict | None,
     config: AnalysisConfig,
     events: list[CountEvent],
+    run: dict,
     performance: dict | None = None,
 ) -> dict:
     return {
         "fileName": file_name,
         "durationSeconds": duration_seconds,
         "processedAt": datetime.now(UTC).isoformat(),
+        "run": run,
         "engine": engine,
         "config": config.model_dump(by_alias=True, exclude={"zones"}),
         "zones": [z.model_dump(by_alias=True) for z in config.zones],

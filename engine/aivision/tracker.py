@@ -99,6 +99,8 @@ class Track:
     hits: int = 1
     #: Consecutive analysed frames without a matched detection.
     misses: int = 0
+    #: Video time (s) of the latest matched detection, when the caller supplies time.
+    last_seen: float | None = None
     confirmed: bool = False
     class_scores: dict[VehicleClass, float] = field(default_factory=lambda: dict.fromkeys(VEHICLE_CLASSES, 0.0))
 
@@ -136,7 +138,13 @@ class ByteTracker:
         low_match_iou: float = 0.5,
         min_hits: int = 3,
         max_misses: int = 30,
+        max_coast_seconds: float = 1.0,
     ) -> None:
+        """`min_hits` counts real detections (evidence against detector flicker), so it
+        stays a count. How long a confirmed track may coast without detections is a
+        duration: `max_coast_seconds` of video time when `update` receives
+        `video_time`, otherwise `max_misses` analysed frames. A frame-count limit
+        would make occlusion tolerance depend on the sampling rate."""
         self.high_threshold = high_threshold
         self.low_threshold = low_threshold
         self.new_track_threshold = new_track_threshold
@@ -144,14 +152,28 @@ class ByteTracker:
         self.low_match_iou = low_match_iou
         self.min_hits = min_hits
         self.max_misses = max_misses
+        self.max_coast_seconds = max_coast_seconds
         self.tracks: list[Track] = []
         self._next_id = 1
+        self._now: float | None = None
 
-    def update(self, detections: list[Detection]) -> tuple[list[Track], list[Track]]:
-        """Advances one analysed frame.
+    def _alive(self, track: Track) -> bool:
+        if track.misses == 0:
+            return True
+        if not track.confirmed:
+            return False  # unmatched tentative tracks die immediately
+        if self._now is not None and track.last_seen is not None:
+            return self._now - track.last_seen <= self.max_coast_seconds
+        return track.misses <= self.max_misses
+
+    def update(
+        self, detections: list[Detection], video_time: float | None = None
+    ) -> tuple[list[Track], list[Track]]:
+        """Advances one analysed frame at `video_time` seconds (optional).
 
         Returns (matched tracks that received a detection this frame, all live tracks).
         """
+        self._now = video_time
         for track in self.tracks:
             track.kalman.predict()
 
@@ -171,14 +193,11 @@ class ByteTracker:
             track.misses += 1
 
         # Unmatched tentative tracks die immediately; confirmed ones coast.
-        self.tracks = [
-            t for t in self.tracks
-            if (t.misses == 0) or (t.confirmed and t.misses <= self.max_misses)
-        ]
+        self.tracks = [t for t in self.tracks if self._alive(t)]
 
         for det in unmatched_high:
             if det.confidence >= self.new_track_threshold:
-                self.tracks.append(Track(self._next_id, KalmanBox(_xyah(det)), det))
+                self.tracks.append(Track(self._next_id, KalmanBox(_xyah(det)), det, last_seen=video_time))
                 self._next_id += 1
 
         for track in self.tracks:
@@ -200,7 +219,8 @@ class ByteTracker:
         predicted = np.array([t.kalman.xyxy for t in tracks])
         boxes = np.array([[d.x1, d.y1, d.x2, d.y2] for d in detections])
         iou = iou_matrix(predicted, boxes)
-        # Prefer same-class matches slightly; DETR occasionally flips car/truck.
+        # Class-agnostic on purpose: DETR occasionally flips car/truck, and the
+        # track's class is a confidence-weighted vote over all its detections.
         cost = 1.0 - iou
         rows, cols = linear_sum_assignment(cost)
 
@@ -214,6 +234,7 @@ class ByteTracker:
             track.detection = det
             track.hits += 1
             track.misses = 0
+            track.last_seen = self._now
             track.class_scores[det.vehicle_class] += det.confidence
             matched.append(track)
             used_tracks.add(r)

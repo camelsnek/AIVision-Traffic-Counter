@@ -42,7 +42,7 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__
 from .decode import VideoInfo, probe
 from .detector import VehicleDetector
-from .export import events_csv, session_json, summary_csv
+from .export import RunStatus, events_csv, run_info, session_json, summary_csv
 from .models import MODEL_PROFILES, model_path
 from .pipeline import FrameResult, Pipeline
 from .schema import AnalysisConfig, ApiModel, CountEvent
@@ -55,8 +55,6 @@ PREVIEW_JPEG_QUALITY = 78
 WS_INTERVAL_S = 1 / 15
 VIDEO_ID = re.compile(r"^[a-f0-9]{12}$")
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".ts", ".mts", ".wmv", ".flv"}
-
-RunStatus = Literal["loading", "running", "paused", "complete", "stopped", "error"]
 
 
 def data_dir() -> Path:
@@ -461,13 +459,21 @@ def create_app() -> FastAPI:
             raise HTTPException(404, "No analysis to export.")
         with state.lock:
             events = list(state.events)
+            status = state.status
+            run = run_info(
+                status,
+                frames=state.frames,
+                progress=state.progress,
+                analysed_seconds=state.video_time,
+                error=state.error,
+            )
         zones = state.config.zones
         stem = Path(state.video["name"]).stem
         headers = {"Content-Disposition": f'attachment; filename="{stem}-{kind}"'}
         if kind == "events.csv":
-            return Response(events_csv(events, zones), media_type="text/csv", headers=headers)
+            return Response(events_csv(events, zones, status), media_type="text/csv", headers=headers)
         if kind == "summary.csv":
-            body = summary_csv(events, zones, state.config.preprocessing_profile_id)
+            body = summary_csv(events, zones, state.config.preprocessing_profile_id, status)
             return Response(body, media_type="text/csv", headers=headers)
         body = session_json(
             file_name=state.video["name"],
@@ -475,6 +481,7 @@ def create_app() -> FastAPI:
             engine=state.engine,
             config=state.config,
             events=events,
+            run=run,
             performance=state.performance,
         )
         return JSONResponse(body, headers=headers)

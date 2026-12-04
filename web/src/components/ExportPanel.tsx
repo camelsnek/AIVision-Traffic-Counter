@@ -1,5 +1,8 @@
+import type { AnalysisStatus } from '../hooks/useTrafficAnalysis'
+
 interface ExportPanelProps {
   eventCount: number
+  status: AnalysisStatus
   exportUrl(kind: 'events.csv' | 'summary.csv' | 'session.json'): string
 }
 
@@ -9,8 +12,20 @@ const exports = [
   { kind: 'session.json', label: 'Session', note: 'Everything, including settings and speed' },
 ] as const
 
-export function ExportPanel({ eventCount, exportUrl }: ExportPanelProps) {
-  const empty = eventCount === 0
+const PARTIAL_NOTES: Partial<Record<AnalysisStatus, string>> = {
+  loading: 'Analysis in progress: exports are a partial snapshot.',
+  running: 'Analysis in progress: exports are a partial snapshot.',
+  paused: 'Analysis paused: exports are a partial snapshot.',
+  stopped: 'Analysis was stopped: counts cover only part of the video.',
+  error: 'Analysis failed: counts cover only part of the video.',
+}
+
+export function ExportPanel({ eventCount, status, exportUrl }: ExportPanelProps) {
+  const finished = status === 'complete' || status === 'stopped' || status === 'error'
+  const inProgress = status === 'loading' || status === 'running' || status === 'paused'
+  // A finished run with zero vehicles is a valid result and can be exported.
+  const available = finished || (inProgress && eventCount > 0)
+  const partialNote = available ? PARTIAL_NOTES[status] : undefined
   return (
     <section className="panel" aria-label="Export">
       <header className="panel-head">
@@ -19,13 +34,18 @@ export function ExportPanel({ eventCount, exportUrl }: ExportPanelProps) {
           {eventCount} {eventCount === 1 ? 'event' : 'events'}
         </span>
       </header>
+      {partialNote && (
+        <p className="export-warning" role="status">
+          {partialNote} Every file records the run status.
+        </p>
+      )}
       <ul className="export-list">
         {exports.map((item) => (
           <li key={item.kind}>
             <a
-              className={empty ? 'export-link is-disabled' : 'export-link'}
-              href={empty ? undefined : exportUrl(item.kind)}
-              aria-disabled={empty}
+              className={available ? 'export-link' : 'export-link is-disabled'}
+              href={available ? exportUrl(item.kind) : undefined}
+              aria-disabled={!available}
               download
             >
               <span className="export-label">{item.label}</span>

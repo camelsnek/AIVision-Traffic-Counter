@@ -28,14 +28,18 @@ class _PendingCrossing:
 @dataclass(slots=True)
 class _TrackState:
     last_center: tuple[float, float]
+    #: Video time of `last_center`, used to interpolate the crossing instant.
+    last_time: float
     trail: list[tuple[float, float]] = field(default_factory=list)
     counted_zones: set[str] = field(default_factory=set)
     pending: list[_PendingCrossing] = field(default_factory=list)
 
 
-def crossing_direction(
+def crossing(
     zone: CountingZone, previous: tuple[float, float], current: tuple[float, float]
-) -> Direction | None:
+) -> tuple[Direction, float] | None:
+    """Returns (direction, progress) when the segment previous→current crosses the
+    zone's bounded line; progress in (0, 1] is where along the segment it crosses."""
     (px, py), (cx, cy) = previous, current
     region = zone.region
     if zone.line_orientation == "vertical":
@@ -48,7 +52,7 @@ def crossing_direction(
             return None
         progress = (line_x - px) / (cx - px)
         crossing_y = py + (cy - py) * progress
-        return direction if region.top <= crossing_y <= region.bottom else None
+        return (direction, progress) if region.top <= crossing_y <= region.bottom else None
 
     line_y = region.top + region.height * zone.line_offset
     if py < line_y <= cy:
@@ -59,7 +63,14 @@ def crossing_direction(
         return None
     progress = (line_y - py) / (cy - py)
     crossing_x = px + (cx - px) * progress
-    return direction if region.left <= crossing_x <= region.right else None
+    return (direction, progress) if region.left <= crossing_x <= region.right else None
+
+
+def crossing_direction(
+    zone: CountingZone, previous: tuple[float, float], current: tuple[float, float]
+) -> Direction | None:
+    hit = crossing(zone, previous, current)
+    return hit[0] if hit else None
 
 
 class TrafficCounter:
@@ -70,25 +81,32 @@ class TrafficCounter:
         self._next_seq = 1
 
     def update(self, detections, video_time: float) -> tuple[list[TrackSnapshot], list[CountEvent]]:
-        matched, live = self.tracker.update(detections)
+        matched, live = self.tracker.update(detections, video_time)
         events: list[CountEvent] = []
 
         for track in matched:
             state = self._states.get(track.id)
             center = track.center
             if state is None:
-                self._states[track.id] = _TrackState(last_center=center, trail=[center])
+                self._states[track.id] = _TrackState(last_center=center, last_time=video_time, trail=[center])
                 continue
-            previous = state.last_center
+            previous, previous_time = state.last_center, state.last_time
             state.last_center = center
+            state.last_time = video_time
             state.trail.append(center)
             del state.trail[:-MAX_TRAIL_POINTS]
-            self._detect_crossings(track, state, previous, center, video_time, events)
+            self._detect_crossings(track, state, previous, center, previous_time, video_time, events)
 
-        # Newly confirmed tracks flush crossings recorded while tentative.
         for track in live:
             state = self._states.get(track.id)
-            if state and track.confirmed and state.pending:
+            if state is None:
+                # Track born this frame: remember its first position, otherwise a
+                # crossing between its first and second detection would be lost.
+                center = track.center
+                self._states[track.id] = _TrackState(last_center=center, last_time=video_time, trail=[center])
+                continue
+            # Newly confirmed tracks flush crossings recorded while tentative.
+            if track.confirmed and state.pending:
                 for pending in state.pending:
                     events.append(self._emit(track, pending.zone_id, pending.direction, pending.video_time))
                 state.pending.clear()
@@ -106,15 +124,19 @@ class TrafficCounter:
         state: _TrackState,
         previous: tuple[float, float],
         current: tuple[float, float],
-        video_time: float,
+        previous_time: float,
+        current_time: float,
         events: list[CountEvent],
     ) -> None:
         for zone in self.zones:
             if zone.id in state.counted_zones:
                 continue
-            direction = crossing_direction(zone, previous, current)
-            if direction is None:
+            hit = crossing(zone, previous, current)
+            if hit is None:
                 continue
+            direction, progress = hit
+            # Linear interpolation between the two real observations that bracket the line.
+            video_time = previous_time + (current_time - previous_time) * progress
             state.counted_zones.add(zone.id)
             if track.confirmed:
                 events.append(self._emit(track, zone.id, direction, video_time))
